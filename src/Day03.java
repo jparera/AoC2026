@@ -35,7 +35,7 @@ public class Day03 {
     private static long countPart1(SequencedSet<Position> trees) {
         var treesInRow = new LinkedHashMap<Integer, SequencedSet<Position>>();
         for (var tree : trees) {
-            treesInRow.computeIfAbsent(tree.row(), r -> new LinkedHashSet<>()).add(tree);
+            treesInRow.computeIfAbsent(tree.row(), _ -> new LinkedHashSet<>()).add(tree);
         }
         var count = 0;
         for (var topLeft : trees) {
@@ -56,7 +56,7 @@ public class Day03 {
     private static long countPart2(SequencedSet<Position> trees) {
         var treesInSector = new TreeMap<Integer, NavigableMap<Integer, Position>>();
         for (var tree : trees) {
-            treesInSector.computeIfAbsent(tree.row(), r -> new TreeMap<>()).put(tree.col(), tree);
+            treesInSector.computeIfAbsent(tree.row(), _ -> new TreeMap<>()).put(tree.col(), tree);
         }
         var count = 0L;
         for (var topLeft : trees) {
