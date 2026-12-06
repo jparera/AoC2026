@@ -87,6 +87,12 @@ public class Lines {
         return new CharMatrix(rows, cols, matrix, elements);
     }
 
+    public static List<int[]> asUnsignedIntArrays(Path file) throws IOException {
+        try (var lines = Files.lines(file)) {
+            return Numbers.asUnsignedIntArrays(lines).toList();
+        }
+    }
+
     public static List<int[]> asIntArrays(Path file) throws IOException {
         try (var lines = Files.lines(file)) {
             return Numbers.asIntArrays(lines).toList();
@@ -103,6 +109,10 @@ public class Lines {
         try (var lines = Files.lines(file)) {
             return lines.map(delimiter::split).toList();
         }
+    }
+
+    public static List<List<Integer>> asUnsignedIntegerLists(Path file) throws IOException {
+        return asUnsignedIntArrays(file).stream().map(l -> IntStream.of(l).boxed().toList()).toList();
     }
 
     public static List<List<Integer>> asIntegerLists(Path file) throws IOException {

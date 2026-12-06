@@ -9,7 +9,21 @@ import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 public class Numbers {
-    private static final Pattern NUMBERS = Pattern.compile("-?\\d+");
+    private static final Pattern UNSIGNED = Pattern.compile("\\d+");
+
+    private static final Pattern SIGNED = Pattern.compile("-?\\d+");
+
+    public static List<int[]> asUnsignedIntArrays(Collection<? extends String> lines) {
+        return asUnsignedIntArrays(lines.stream()).toList();
+    }
+
+    public static Stream<int[]> asUnsignedIntArrays(Stream<? extends String> lines) {
+        return asUnsignedIntStreams(lines).map(IntStream::toArray);
+    }
+
+    public static Stream<IntStream> asUnsignedIntStreams(Stream<? extends String> lines) {
+        return lines.map(Numbers::asUnsignedIntStream);
+    }
 
     public static List<int[]> asIntArrays(Collection<? extends String> lines) {
         return asIntArrays(lines.stream()).toList();
@@ -23,8 +37,11 @@ public class Numbers {
         return lines.map(Numbers::asIntStream);
     }
 
+    public static IntStream asUnsignedIntStream(String line) {
+        return UNSIGNED.matcher(line).results().map(MatchResult::group).mapToInt(Integer::parseInt);
+    }
     public static IntStream asIntStream(String line) {
-        return NUMBERS.matcher(line).results().map(MatchResult::group).mapToInt(Integer::parseInt);
+        return SIGNED.matcher(line).results().map(MatchResult::group).mapToInt(Integer::parseInt);
     }
 
     public static List<long[]> asLongArrays(Collection<? extends String> lines) {
@@ -40,6 +57,6 @@ public class Numbers {
     }
 
     public static LongStream asLongStream(String line) {
-        return NUMBERS.matcher(line).results().map(MatchResult::group).mapToLong(Long::parseLong);
+        return SIGNED.matcher(line).results().map(MatchResult::group).mapToLong(Long::parseLong);
     }
 }
