@@ -3,7 +3,295 @@ package util;
 import java.math.BigInteger;
 import java.util.Arrays;
 
+/**
+ * Utility methods for solving integer linear systems represented as augmented matrices.
+ *
+ * <p>Matrix shape convention: {@code rows x (variables + 1)}, where the last column is the RHS.
+ */
 public class Solver {
+    /**
+     * Row-echelon analysis result used after elimination.
+     *
+     * @param pivotRowForCol for each variable column, stores the row containing its leading coefficient,
+     *                       or -1 if the column is free
+     * @param inconsistent true when a row became 0...0 | non-zero
+     */
+    private record RowEchelonInfo(int[] pivotRowForCol, boolean inconsistent) {
+    }
+
+    /**
+     * Minimal rational helper to keep exact arithmetic while checking uniqueness of a single variable.
+     */
+    private record Rational(BigInteger num, BigInteger den) {
+        private Rational {
+            if (den.signum() == 0) {
+                throw new ArithmeticException("Zero denominator");
+            }
+            if (den.signum() < 0) {
+                num = num.negate();
+                den = den.negate();
+            }
+            var gcd = num.gcd(den);
+            num = num.divide(gcd);
+            den = den.divide(gcd);
+        }
+
+        private static Rational of(BigInteger value) {
+            return new Rational(value, BigInteger.ONE);
+        }
+
+        private Rational add(Rational other) {
+            return new Rational(num.multiply(other.den).add(other.num.multiply(den)), den.multiply(other.den));
+        }
+
+        private Rational subtract(Rational other) {
+            return add(new Rational(other.num.negate(), other.den));
+        }
+
+        private Rational multiply(Rational other) {
+            return new Rational(num.multiply(other.num), den.multiply(other.den));
+        }
+
+        private Rational divide(Rational other) {
+            return new Rational(num.multiply(other.den), den.multiply(other.num));
+        }
+
+        private boolean isInteger() {
+            return den.equals(BigInteger.ONE);
+        }
+
+        private int toIntExact() {
+            return num.intValueExact();
+        }
+    }
+
+    private static RowEchelonInfo analyzeRowEchelon(BigInteger[][] A, int nVars) {
+        return analyzeRowEchelon(A, nVars, nVars);
+    }
+
+    private static RowEchelonInfo analyzeRowEchelon(BigInteger[][] A, int nVars, int rhsColumn) {
+        int[] pivotRowForCol = new int[nVars];
+        Arrays.fill(pivotRowForCol, -1);
+        for (int row = 0; row < A.length; row++) {
+            int pivotCol = firstNonZeroColumn(A[row], nVars);
+            if (pivotCol == -1) {
+                if (!A[row][rhsColumn].equals(BigInteger.ZERO)) {
+                    return new RowEchelonInfo(pivotRowForCol, true);
+                }
+                continue;
+            }
+            if (pivotRowForCol[pivotCol] == -1) {
+                pivotRowForCol[pivotCol] = row;
+            }
+        }
+        return new RowEchelonInfo(pivotRowForCol, false);
+    }
+
+    private static int firstNonZeroColumn(BigInteger[] row, int nVars) {
+        for (int col = 0; col < nVars; col++) {
+            if (!row[col].equals(BigInteger.ZERO)) {
+                return col;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Back-substitutes the row-echelon matrix assuming every free variable is fixed to zero.
+     *
+     * @return one value per variable column, or {@code null} if any pivot equation yields non-integer values
+     */
+    private static BigInteger[] backSubstituteWithZeroFreeVariables(BigInteger[][] A, int nVars, int[] pivotRowForCol) {
+        return backSubstituteWithZeroFreeVariables(A, nVars, pivotRowForCol, nVars);
+    }
+
+    private static BigInteger[] backSubstituteWithZeroFreeVariables(BigInteger[][] A, int nVars, int[] pivotRowForCol, int rhsColumn) {
+        BigInteger[] values = new BigInteger[nVars];
+        Arrays.fill(values, BigInteger.ZERO);
+        for (int col = nVars - 1; col >= 0; col--) {
+            int row = pivotRowForCol[col];
+            if (row == -1) {
+                continue;
+            }
+            BigInteger rhs = A[row][rhsColumn];
+            for (int j = col + 1; j < nVars; j++) {
+                if (!A[row][j].equals(BigInteger.ZERO)) {
+                    rhs = rhs.subtract(A[row][j].multiply(values[j]));
+                }
+            }
+            BigInteger[] qr = rhs.divideAndRemainder(A[row][col]);
+            if (!qr[1].equals(BigInteger.ZERO)) {
+                return null;
+            }
+            values[col] = qr[0];
+        }
+        return values;
+    }
+
+    private static Integer findUniqueIntegerValueFromEchelon(BigInteger[][] A, int nVars, int[] pivotRowForCol, int targetColumn, int rhsColumn) {
+        if (targetColumn < 0 || targetColumn >= nVars || pivotRowForCol[targetColumn] == -1) {
+            return null;
+        }
+
+        boolean[] dependsOnFree = new boolean[nVars];
+        Rational[] values = new Rational[nVars];
+        for (int col = nVars - 1; col >= 0; col--) {
+            int row = pivotRowForCol[col];
+            if (row == -1) {
+                dependsOnFree[col] = true;
+                continue;
+            }
+            var rhs = Rational.of(A[row][rhsColumn]);
+            boolean depends = false;
+            for (int j = col + 1; j < nVars; j++) {
+                if (A[row][j].equals(BigInteger.ZERO)) {
+                    continue;
+                }
+                if (dependsOnFree[j]) {
+                    depends = true;
+                    break;
+                }
+                var term = Rational.of(A[row][j]).multiply(values[j]);
+                rhs = rhs.subtract(term);
+            }
+            if (depends) {
+                dependsOnFree[col] = true;
+                continue;
+            }
+            values[col] = rhs.divide(Rational.of(A[row][col]));
+            dependsOnFree[col] = false;
+        }
+
+        if (dependsOnFree[targetColumn] || values[targetColumn] == null || !values[targetColumn].isInteger()) {
+            return null;
+        }
+        try {
+            return values[targetColumn].toIntExact();
+        } catch (ArithmeticException ex) {
+            return null;
+        }
+    }
+
+    public static Integer findUniqueIntegerValue(int[][] matrix, int targetColumn) {
+        return findUniqueIntegerValue(extractCoefficients(matrix), extractRightHandSide(matrix), targetColumn);
+    }
+
+    /**
+     * Solves A*x=b for one target variable, returning it only when that variable is uniquely derivable.
+     */
+    public static Integer findUniqueIntegerValue(int[][] coefficients, int[] rhs, int targetColumn) {
+        var A = buildAugmentedMatrix(coefficients, rhs);
+        if (A == null) {
+            return null;
+        }
+        int nVars = coefficients[0].length;
+        gaussAugmented(A, nVars);
+        var echelon = analyzeRowEchelon(A, nVars);
+        if (echelon.inconsistent()) {
+            return null;
+        }
+        return findUniqueIntegerValueFromEchelon(A, nVars, echelon.pivotRowForCol(), targetColumn, nVars);
+    }
+
+    /**
+     * Computes one concrete integer value for a target variable by assigning all free variables to zero.
+     * Useful as a deterministic fallback when uniqueness is not required.
+     */
+    public static Integer findAnyIntegerValueWithFreeZeros(int[][] matrix, int targetColumn) {
+        return findAnyIntegerValueWithFreeZeros(extractCoefficients(matrix), extractRightHandSide(matrix), targetColumn);
+    }
+
+    /**
+     * Solves A*x=b and returns one deterministic integer value for the target variable by fixing free
+     * variables to zero.
+     */
+    public static Integer findAnyIntegerValueWithFreeZeros(int[][] coefficients, int[] rhs, int targetColumn) {
+        var A = buildAugmentedMatrix(coefficients, rhs);
+        if (A == null) {
+            return null;
+        }
+        int nVars = coefficients[0].length;
+        gaussAugmented(A, nVars);
+        var echelon = analyzeRowEchelon(A, nVars);
+        if (echelon.inconsistent() || targetColumn < 0 || targetColumn >= nVars) {
+            return null;
+        }
+        var values = backSubstituteWithZeroFreeVariables(A, nVars, echelon.pivotRowForCol());
+        if (values == null) {
+            return null;
+        }
+        try {
+            return values[targetColumn].intValueExact();
+        } catch (ArithmeticException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * Solves two systems that share the same coefficient matrix (for example X and Y coordinates)
+     * in a single elimination pass, preserving exact BigInteger arithmetic.
+     *
+     * @return [valueFromFirstSystem, valueFromSecondSystem] or {@code null} if either is not uniquely derivable
+     */
+    public static int[] findUniqueIntegerValuePair(int[][] firstSystem, int[][] secondSystem, int targetColumn) {
+        var coefficients = extractCoefficients(firstSystem);
+        var rhsFirst = extractRightHandSide(firstSystem);
+        var rhsSecond = extractRightHandSide(secondSystem);
+        if (coefficients == null || rhsFirst == null || rhsSecond == null) {
+            return null;
+        }
+        for (int row = 0; row < coefficients.length; row++) {
+            if (firstSystem[row].length != secondSystem[row].length) {
+                return null;
+            }
+            for (int col = 0; col < coefficients[row].length; col++) {
+                if (firstSystem[row][col] != secondSystem[row][col]) {
+                    return null;
+                }
+            }
+        }
+        return findUniqueIntegerValuePair(coefficients, rhsFirst, rhsSecond, targetColumn);
+    }
+
+    /**
+     * Solves A*x=b1 and A*x=b2 in one elimination pass and returns the target variable from each solution.
+     */
+    public static int[] findUniqueIntegerValuePair(int[][] coefficients, int[] firstRhs, int[] secondRhs, int targetColumn) {
+        if (coefficients == null || coefficients.length == 0 || firstRhs == null || secondRhs == null) {
+            return null;
+        }
+        int rows = coefficients.length;
+        if (firstRhs.length != rows || secondRhs.length != rows) {
+            return null;
+        }
+        int nVars = coefficients[0].length;
+        if (nVars == 0 || targetColumn < 0 || targetColumn >= nVars) {
+            return null;
+        }
+        var merged = buildAugmentedMatrix(coefficients, firstRhs, secondRhs);
+        if (merged == null) {
+            return null;
+        }
+
+        gaussAugmented(merged, nVars, nVars + 1);
+        var firstInfo = analyzeRowEchelon(merged, nVars, nVars);
+        var secondInfo = analyzeRowEchelon(merged, nVars, nVars + 1);
+        if (firstInfo.inconsistent() || secondInfo.inconsistent()) {
+            return null;
+        }
+
+        var x = findUniqueIntegerValueFromEchelon(merged, nVars, firstInfo.pivotRowForCol(), targetColumn, nVars);
+        var y = findUniqueIntegerValueFromEchelon(merged, nVars, secondInfo.pivotRowForCol(), targetColumn, nVars + 1);
+        if (x == null || y == null) {
+            return null;
+        }
+        return new int[]{x, y};
+    }
+
+    /**
+     * Finds a non-negative integer solution with minimal sum of variables.
+     * This is a bounded search over free variables plus exact back-substitution on pivot variables.
+     */
     public static int[] findMinSumIntegerSolution(int[][] matrix) {
         int rows = matrix.length;
         int cols = matrix[0].length;
@@ -58,7 +346,7 @@ public class Solver {
 
         // Use BigInteger for exact arithmetic and perform Gaussian elimination
         var A = convertMatrixToBigInteger(matrix);
-        gauss(A);
+        gaussAugmented(A, nVars);
 
         // find pivot column for each row (first non-zero coefficient)
         int[] pivotCol = new int[rows];
@@ -208,7 +496,7 @@ public class Solver {
                             ok = false;
                             break;
                         }
-                        sum = sum.add(A[row][j].multiply(java.math.BigInteger.valueOf(solution[j])));
+                        sum = sum.add(A[row][j].multiply(BigInteger.valueOf(solution[j])));
                     }
                 }
                 if (!ok) break;
@@ -270,15 +558,15 @@ public class Solver {
     }
 
     // helper: verify solution satisfies A * sol == rhs for every row and non-negativity
-    private static boolean validateSolution(java.math.BigInteger[][] A, int[] sol, int nVars) {
+    private static boolean validateSolution(BigInteger[][] A, int[] sol, int nVars) {
         for (int k : sol) {
             if (k < 0) return false;
         }
-        for (java.math.BigInteger[] bigIntegers : A) {
-            java.math.BigInteger sum = java.math.BigInteger.ZERO;
+        for (BigInteger[] bigIntegers : A) {
+            BigInteger sum = BigInteger.ZERO;
             for (int j = 0; j < nVars; j++) {
-                if (!bigIntegers[j].equals(java.math.BigInteger.ZERO)) {
-                    sum = sum.add(bigIntegers[j].multiply(java.math.BigInteger.valueOf(sol[j])));
+                if (!bigIntegers[j].equals(BigInteger.ZERO)) {
+                    sum = sum.add(bigIntegers[j].multiply(BigInteger.valueOf(sol[j])));
                 }
             }
             if (!sum.equals(bigIntegers[nVars])) return false;
@@ -286,60 +574,116 @@ public class Solver {
         return true;
     }
 
-    @SuppressWarnings("unused")
-    public static int gauss(int[][] matrix) {
-        int rows = matrix.length;
-        int cols = matrix[0].length;
-        // convert to BigInteger
-        var A = convertMatrixToBigInteger(matrix);
-        var rank = gauss(A);
-        // write back to int matrix (may overflow if values exceed int range)
-        for (int i = 0; i < rows; i++) {
-            for (int j = 0; j < cols; j++) {
-                matrix[i][j] = A[i][j].intValue();
+    /**
+     * Fraction-free elimination for augmented systems [A|b], where only variable columns are pivot candidates.
+     */
+    private static int gaussAugmented(BigInteger[][] A, int nVars) {
+        return gaussAugmented(A, nVars, nVars);
+    }
+
+    private static int gaussAugmented(BigInteger[][] A, int nVars, int lastAugmentedColumn) {
+        int rows = A.length;
+        var prevPivot = BigInteger.ONE;
+        int rank = 0;
+        int pivotRowIndex = 0;
+        for (int col = 0; col < nVars && pivotRowIndex < rows; col++) {
+            int pivotRow = pivotRowIndex;
+            while (pivotRow < rows && BigInteger.ZERO.equals(A[pivotRow][col])) {
+                pivotRow++;
             }
+            if (pivotRow == rows) {
+                continue;
+            }
+            if (pivotRow != pivotRowIndex) {
+                var tmp = A[pivotRowIndex];
+                A[pivotRowIndex] = A[pivotRow];
+                A[pivotRow] = tmp;
+            }
+            rank++;
+            var pivot = A[pivotRowIndex][col];
+            for (int i = pivotRowIndex + 1; i < rows; i++) {
+                for (int j = col + 1; j <= lastAugmentedColumn; j++) {
+                    var num = A[i][j].multiply(pivot).subtract(A[i][col].multiply(A[pivotRowIndex][j]));
+                    if (!BigInteger.ONE.equals(prevPivot)) {
+                        num = num.divide(prevPivot);
+                    }
+                    A[i][j] = num;
+                }
+                A[i][col] = BigInteger.ZERO;
+            }
+            prevPivot = pivot;
+            pivotRowIndex++;
         }
         return rank;
     }
 
-    public static int gauss(BigInteger[][] A) {
-        int rows = A.length;
-        int cols = A[0].length;
-        int limit = Math.min(rows, cols);
-        var prevPivot = BigInteger.ONE;
-        int rank = 0;
-        for (int k = 0; k < limit; k++) {
-            // find a non-zero pivot and swap if needed
-            int pivotRow = k;
-            while (pivotRow < rows && BigInteger.ZERO.equals(A[pivotRow][k])) {
-                pivotRow++;
-            }
-            if (pivotRow == rows) {
-                // entire column is zero -> move to next column
-                continue;
-            }
-            if (pivotRow != k) {
-                var tmp = A[k];
-                A[k] = A[pivotRow];
-                A[pivotRow] = tmp;
-            }
-            rank++;
-            var pivot = A[k][k];
-            // Bareiss fraction-free elimination
-            for (int i = k + 1; i < rows; i++) {
-                for (int j = k + 1; j < cols; j++) {
-                    // A[i][j] = (A[i][j]*pivot - A[i][k]*A[k][j]) / prevPivot
-                    var num = A[i][j].multiply(pivot).subtract(A[i][k].multiply(A[k][j]));
-                    if (!BigInteger.ONE.equals(prevPivot)) {
-                        num = num.divide(prevPivot); // division is exact in Bareiss
-                    }
-                    A[i][j] = num;
-                }
-                A[i][k] = BigInteger.ZERO;
-            }
-            prevPivot = pivot;
+    private static BigInteger[][] buildAugmentedMatrix(int[][] coefficients, int[]... rhsColumns) {
+        if (coefficients == null || coefficients.length == 0) {
+            return null;
         }
-        return rank;
+        int rows = coefficients.length;
+        int nVars = coefficients[0].length;
+        if (nVars == 0) {
+            return null;
+        }
+        for (int[] row : coefficients) {
+            if (row == null || row.length != nVars) {
+                return null;
+            }
+        }
+        for (int[] rhs : rhsColumns) {
+            if (rhs == null || rhs.length != rows) {
+                return null;
+            }
+        }
+
+        var merged = new BigInteger[rows][nVars + rhsColumns.length];
+        for (int row = 0; row < rows; row++) {
+            for (int col = 0; col < nVars; col++) {
+                merged[row][col] = BigInteger.valueOf(coefficients[row][col]);
+            }
+            for (int rhsIndex = 0; rhsIndex < rhsColumns.length; rhsIndex++) {
+                merged[row][nVars + rhsIndex] = BigInteger.valueOf(rhsColumns[rhsIndex][row]);
+            }
+        }
+        return merged;
+    }
+
+    private static int[][] extractCoefficients(int[][] matrix) {
+        if (matrix == null || matrix.length == 0) {
+            return null;
+        }
+        int cols = matrix[0].length;
+        if (cols < 2) {
+            return null;
+        }
+        int nVars = cols - 1;
+        var coefficients = new int[matrix.length][nVars];
+        for (int row = 0; row < matrix.length; row++) {
+            if (matrix[row] == null || matrix[row].length != cols) {
+                return null;
+            }
+            System.arraycopy(matrix[row], 0, coefficients[row], 0, nVars);
+        }
+        return coefficients;
+    }
+
+    private static int[] extractRightHandSide(int[][] matrix) {
+        if (matrix == null || matrix.length == 0) {
+            return null;
+        }
+        int cols = matrix[0].length;
+        if (cols < 2) {
+            return null;
+        }
+        var rhs = new int[matrix.length];
+        for (int row = 0; row < matrix.length; row++) {
+            if (matrix[row] == null || matrix[row].length != cols) {
+                return null;
+            }
+            rhs[row] = matrix[row][cols - 1];
+        }
+        return rhs;
     }
 
     private static BigInteger[][] convertMatrixToBigInteger(int[][] matrix) {
