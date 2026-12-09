@@ -10,7 +10,7 @@ public class Day09 {
 
     public static void main() throws IOException {
         var terminal = Terminal.get();
-        var path = Path.of("test.txt");
+        var path = Path.of("input09.txt");
 
         var mainboard = Lines.asCharMatrix(path);
 
@@ -18,13 +18,13 @@ public class Day09 {
         int cols = mainboard[0].length;
         terminal.printf("Size: %dx%d%n", rows, cols);
 
-        var tiles = new LinkedHashMap<Position, Tiles>();
+        var tiles = new LinkedHashMap<Position, TileType>();
         for (int row = 0; row < rows; row++) {
             for (int col = 0; col < cols; col++) {
                 var position = new Position(row, col);
                 var tile = mainboard[row][col];
                 if (tile != OBSTRUCTION) {
-                    tiles.put(position, Tiles.from(tile));
+                    tiles.put(position, TileType.from(tile));
                 }
             }
         }
@@ -42,7 +42,7 @@ public class Day09 {
         terminal.printf("Part 2 Answer: %d\n", part2);
     }
 
-    private static void partiallyRepaired(Map<Position, Tiles> tiles) {
+    private static void partiallyRepaired(Map<Position, TileType> tiles) {
         boolean changed;
         do {
             changed = false;
@@ -61,7 +61,7 @@ public class Day09 {
         } while (changed);
     }
 
-    private static boolean fullyRepaired(Map<Position, Tiles> tiles) {
+    private static boolean fullyRepaired(Map<Position, TileType> tiles) {
         // 1. Propagate all tiles that currently have only 1 valid shape.
         var changedPositions = new ArrayList<Position>();
         boolean changed;
@@ -93,7 +93,7 @@ public class Day09 {
 
         // 2. Pick the damaged tile with the fewest candidate shapes.
         Position target = null;
-        List<Tiles> bestCandidates = null;
+        List<TileType> bestCandidates = null;
         for (var entry : tiles.entrySet()) {
             if (entry.getValue().isUndamaged()) {
                 continue;
@@ -119,32 +119,32 @@ public class Day09 {
             if (fullyRepaired(tiles)) {
                 return true;
             }
-            tiles.put(target, Tiles.DAMAGED);
+            tiles.put(target, TileType.DAMAGED);
         }
 
         undo(tiles, changedPositions);
         return false;
     }
 
-    private static void undo(Map<Position, Tiles> tiles, List<Position> positions) {
+    private static void undo(Map<Position, TileType> tiles, List<Position> positions) {
         for (var pos : positions) {
-            tiles.put(pos, Tiles.DAMAGED);
+            tiles.put(pos, TileType.DAMAGED);
         }
     }
 
-    private static boolean hasPrematureLoop(Map<Position, Tiles> tiles) {
+    private static boolean hasPrematureLoop(Map<Position, TileType> tiles) {
         int loopLength = findFirstLoopLength(tiles);
         return loopLength > 0 && loopLength < tiles.size();
     }
 
-    private static boolean isSingleLoop(Map<Position, Tiles> tiles) {
+    private static boolean isSingleLoop(Map<Position, TileType> tiles) {
         if (tiles.isEmpty()) {
             return false;
         }
         return findFirstLoopLength(tiles) == tiles.size();
     }
 
-    private static int findFirstLoopLength(Map<Position, Tiles> tiles) {
+    private static int findFirstLoopLength(Map<Position, TileType> tiles) {
         var checkedOpen = new HashSet<Position>();
         for (var entry : tiles.entrySet()) {
             var start = entry.getKey();
@@ -153,47 +153,58 @@ public class Day09 {
             }
             var chain = new ArrayList<Position>();
             var chainSet = new HashSet<Position>();
-            var currentPosition = start;
-            Directions incoming = null;
-            while (tiles.get(currentPosition).isUndamaged()) {
-                chain.add(currentPosition);
-                chainSet.add(currentPosition);
-                var tile = tiles.get(currentPosition);
-                Directions nextDirection = null;
-                for (var direction : tile.directions()) {
-                    if (!direction.equals(incoming)) {
-                        nextDirection = direction;
-                        break;
-                    }
-                }
-                if (nextDirection == null) {
+            var current = start;
+            Direction incoming = null;
+            while (current != null && tiles.get(current).isUndamaged()) {
+                chain.add(current);
+                chainSet.add(current);
+                var step = advance(current, incoming, tiles);
+                if (step == null) {
                     break;
                 }
-                var nextPosition = currentPosition.move(nextDirection);
-                var nextTile = tiles.get(nextPosition);
-                if (nextTile == null || (nextTile.isUndamaged() && !nextTile.canBeAccessFrom(nextDirection))) {
-                    break;
-                }
-                if (nextPosition.equals(start)) {
+                if (step.position().equals(start)) {
                     return chain.size();
                 }
-                if (chainSet.contains(nextPosition)) {
-                    int index = chain.indexOf(nextPosition);
-                    return chain.size() - index;
+                if (chainSet.contains(step.position())) {
+                    return chain.size() - chain.indexOf(step.position());
                 }
-                currentPosition = nextPosition;
-                incoming = nextDirection.reverse();
+                current = step.position();
+                incoming = step.incomingForNext();
             }
-
             checkedOpen.addAll(chain);
         }
         return -1;
     }
 
-    private static List<Tiles> deduceTileType(Position position, Map<Position, Tiles> tiles) {
-        var connectableTiles = new ArrayList<Directions>();
-        var undamagedTiles = new ArrayList<Directions>();
-        for (var direction : Directions.values()) {
+    private record Step(Position position, Direction incomingForNext) {
+    }
+
+    private static Step advance(Position current, Direction incoming, Map<Position, TileType> tiles) {
+        var tile = tiles.get(current);
+        Direction nextDirection = null;
+        for (var direction : tile.directions()) {
+            if (!direction.equals(incoming)) {
+                nextDirection = direction;
+                break;
+            }
+        }
+        if (nextDirection == null) {
+            return null;
+        }
+
+        var nextPosition = current.move(nextDirection);
+        var nextTile = tiles.get(nextPosition);
+        if (nextTile == null || (nextTile.isUndamaged() && !nextTile.canBeAccessFrom(nextDirection))) {
+            return null;
+        }
+
+        return new Step(nextPosition, nextDirection.reverse());
+    }
+
+    private static List<TileType> deduceTileType(Position position, Map<Position, TileType> tiles) {
+        var connectableTiles = new ArrayList<Direction>();
+        var undamagedTiles = new ArrayList<Direction>();
+        for (var direction : Direction.values()) {
             var neighborPosition = position.move(direction);
             var neighborTile = tiles.get(neighborPosition);
             if (neighborTile == null) {
@@ -212,18 +223,18 @@ public class Day09 {
             return List.of();
         }
         if (undamagedTiles.size() == 2) {
-            return List.of(Tiles.connection(undamagedTiles.getFirst(), undamagedTiles.getLast()));
+            return List.of(TileType.connection(undamagedTiles.getFirst(), undamagedTiles.getLast()));
         } else if (connectableTiles.size() == 2) {
-            return List.of(Tiles.connection(connectableTiles.getFirst(), connectableTiles.getLast()));
+            return List.of(TileType.connection(connectableTiles.getFirst(), connectableTiles.getLast()));
         } else {
-            var deducedTiles = new HashSet<Tiles>();
+            var deducedTiles = new HashSet<TileType>();
             if (undamagedTiles.isEmpty()) {
                 for (var d1 : connectableTiles) {
                     for (var d2 : connectableTiles) {
                         if (d1.equals(d2)) {
                             continue;
                         }
-                        deducedTiles.add(Tiles.connection(d1, d2));
+                        deducedTiles.add(TileType.connection(d1, d2));
                     }
                 }
             } else {
@@ -232,17 +243,17 @@ public class Day09 {
                     if (d1.equals(d2)) {
                         continue;
                     }
-                    deducedTiles.add(Tiles.connection(d1, d2));
+                    deducedTiles.add(TileType.connection(d1, d2));
                 }
             }
             return new ArrayList<>(deducedTiles);
         }
     }
 
-    private static boolean hasAtLeastTwoOpenNeighbors(Position position, Map<Position, Tiles> tiles) {
+    private static boolean hasAtLeastTwoOpenNeighbors(Position position, Map<Position, TileType> tiles) {
         int count = 0;
-        for (var direction : Directions.values()) {
-            var neighbour = tiles.get(position.add(direction.offset()));
+        for (var direction : Direction.values()) {
+            var neighbour = tiles.get(position.move(direction));
             if (neighbour != null && neighbour.canBeAccessFrom(direction)) {
                 if (++count >= 2) {
                     return true;
@@ -252,24 +263,24 @@ public class Day09 {
         return false;
     }
 
-    static long printingCost(Map<Position, Tiles> tiles) {
+    static long printingCost(Map<Position, TileType> tiles) {
         return tiles.entrySet().stream().mapToLong(Day09::printingCost).sum();
     }
 
-    static long printingCost(Map.Entry<Position, Tiles> entry) {
+    static long printingCost(Map.Entry<Position, TileType> entry) {
         return (long) entry.getKey().positionFactor() * entry.getValue().printingTime();
     }
 
-    enum Tiles {
-        DAMAGED('.', 0, Directions.UP, Directions.DOWN, Directions.LEFT, Directions.RIGHT),
-        UP_DOWN('|', 2, Directions.UP, Directions.DOWN),
-        LEFT_RIGHT('-', 3, Directions.LEFT, Directions.RIGHT),
-        RIGHT_DOWN('F', 5, Directions.RIGHT, Directions.DOWN),
-        LEFT_DOWN('7', 7, Directions.LEFT, Directions.DOWN),
-        RIGHT_UP('L', 11, Directions.RIGHT, Directions.UP),
-        LEFT_UP('J', 13, Directions.LEFT, Directions.UP);
+    enum TileType {
+        DAMAGED('.', 0, Direction.UP, Direction.DOWN, Direction.LEFT, Direction.RIGHT),
+        UP_DOWN('|', 2, Direction.UP, Direction.DOWN),
+        LEFT_RIGHT('-', 3, Direction.LEFT, Direction.RIGHT),
+        RIGHT_DOWN('F', 5, Direction.RIGHT, Direction.DOWN),
+        LEFT_DOWN('7', 7, Direction.LEFT, Direction.DOWN),
+        RIGHT_UP('L', 11, Direction.RIGHT, Direction.UP),
+        LEFT_UP('J', 13, Direction.LEFT, Direction.UP);
 
-        private static final Map<Directions, Map<Directions, Tiles>> CONNECTIONS = new HashMap<>();
+        private static final Map<Direction, Map<Direction, TileType>> CONNECTIONS = new HashMap<>();
 
         static {
             for (var value : values()) {
@@ -291,15 +302,15 @@ public class Day09 {
 
         private final int printingTime;
 
-        private final Set<Directions> directions;
+        private final Set<Direction> directions;
 
-        Tiles(char tile, int printingTime, Directions... directions) {
+        TileType(char tile, int printingTime, Direction... directions) {
             this.tile = tile;
             this.printingTime = printingTime;
             this.directions = Set.of(directions);
         }
 
-        static Tiles from(char c) {
+        static TileType from(char c) {
             return switch (c) {
                 case '.' -> DAMAGED;
                 case '|' -> UP_DOWN;
@@ -320,11 +331,11 @@ public class Day09 {
             return printingTime;
         }
 
-        private Set<Directions> directions() {
+        private Set<Direction> directions() {
             return directions;
         }
 
-        private boolean canBeAccessFrom(Directions direction) {
+        private boolean canBeAccessFrom(Direction direction) {
             return directions.contains(direction.reverse());
         }
 
@@ -336,12 +347,12 @@ public class Day09 {
             return !DAMAGED.equals(this);
         }
 
-        static Tiles connection(Directions a, Directions b) {
+        static TileType connection(Direction a, Direction b) {
             return CONNECTIONS.get(a).get(b);
         }
     }
 
-    enum Directions {
+    enum Direction {
         UP,
         DOWN,
         RIGHT,
@@ -350,17 +361,17 @@ public class Day09 {
         private static final Offset[] OFFSETS = new Offset[4];
 
         static {
-            OFFSETS[Directions.UP.ordinal()] = new Offset(-1, 0);
-            OFFSETS[Directions.DOWN.ordinal()] = new Offset(1, 0);
-            OFFSETS[Directions.RIGHT.ordinal()] = new Offset(0, 1);
-            OFFSETS[Directions.LEFT.ordinal()] = new Offset(0, -1);
+            OFFSETS[Direction.UP.ordinal()] = new Offset(-1, 0);
+            OFFSETS[Direction.DOWN.ordinal()] = new Offset(1, 0);
+            OFFSETS[Direction.RIGHT.ordinal()] = new Offset(0, 1);
+            OFFSETS[Direction.LEFT.ordinal()] = new Offset(0, -1);
         }
 
         public Offset offset() {
             return OFFSETS[ordinal()];
         }
 
-        public Directions reverse() {
+        public Direction reverse() {
             return switch (this) {
                 case UP -> DOWN;
                 case DOWN -> UP;
@@ -371,7 +382,7 @@ public class Day09 {
     }
 
     record Position(int row, int col) {
-        public Position move(Directions direction) {
+        public Position move(Direction direction) {
             return add(direction.offset());
         }
 
