@@ -2,7 +2,6 @@ import util.Lines;
 import util.Terminal;
 
 import java.io.IOException;
-import java.math.BigInteger;
 import java.nio.file.Path;
 import java.util.*;
 
@@ -78,53 +77,51 @@ public class Day10 {
         }
 
         public int part2() {
-            record State(int[] positions, int distance, int priority) {
+            record State(List<Position> positions, int distance, int priority) {
             }
 
-            var distanceToShelter = toArray(distanceToShelter());
-
-            var bestSeen = new HashMap<BigInteger, Integer>();
+            var distanceToShelter = distanceToShelter();
+            var bestSeen = new HashMap<List<Position>, Integer>();
             var queue = new PriorityQueue<State>(Comparator.comparingInt(State::priority).thenComparingInt(State::distance));
 
-            var robots = this.starts.stream().mapToInt(this::toIndex).toArray();
-            var shelters = this.shelters.stream().mapToInt(this::toIndex).toArray();
+            var robots = List.copyOf(this.starts);
+            var shelters = List.copyOf(this.shelters);
 
-            var encodedShelters = encodePositions(shelters);
-            bestSeen.put(encodePositions(robots), 0);
+            bestSeen.put(robots, 0);
             queue.offer(new State(robots, 0, heuristic(distanceToShelter, robots)));
 
             while (!queue.isEmpty()) {
                 var current = queue.poll();
-                var encodedCurrentPositions = encodePositions(current.positions());
-                if (current.distance() > bestSeen.getOrDefault(encodedCurrentPositions, Integer.MAX_VALUE)) {
+                if (current.distance() > bestSeen.getOrDefault(current.positions(), Integer.MAX_VALUE)) {
                     continue;
                 }
-                if (encodedShelters.equals(encodedCurrentPositions)) {
+
+                if (shelters.equals(current.positions())) {
                     return current.distance();
                 }
+
                 for (var direction : Direction.values()) {
-                    var positions = current.positions();
-                    var nextPositions = new int[positions.length];
-                    for (var i = 0; i < positions.length; i++) {
-                        var next = positions[i] + toIndex(direction.offset());
-                        nextPositions[i] = isPath(next) ? next : positions[i];
+                    var nextPositions = new ArrayList<Position>();
+                    for (var position : current.positions()) {
+                        var next = position.forward(direction);
+                        nextPositions.add(isPath(next) ? next : position);
                     }
-                    var encodedNext = encodePositions(nextPositions);
                     var nextDistance = current.distance() + 1;
-                    if (nextDistance >= bestSeen.getOrDefault(encodedNext, Integer.MAX_VALUE)) {
+                    if (nextDistance >= bestSeen.getOrDefault(nextPositions, Integer.MAX_VALUE)) {
                         continue;
                     }
-                    bestSeen.put(encodedNext, nextDistance);
-                    queue.offer(new State(nextPositions, nextDistance, nextDistance + heuristic(distanceToShelter, nextPositions)));
+                    bestSeen.put(nextPositions, nextDistance);
+                    var nextPriority = nextDistance + heuristic(distanceToShelter, nextPositions);
+                    queue.offer(new State(nextPositions, nextDistance, nextPriority));
                 }
             }
             throw new IllegalStateException("I found no path to shelter!");
         }
 
-        private int heuristic(int[] distanceToShelter, int[] positions) {
+        private int heuristic(int[][] distanceToShelter, List<Position> positions) {
             int max = 0;
             for (var position : positions) {
-                max = Math.max(max, distanceToShelter[position]);
+                max = Math.max(max, distanceToShelter[position.row()][position.col()]);
             }
             return max;
         }
@@ -154,18 +151,6 @@ public class Day10 {
                 }
             }
             return distances;
-        }
-
-        private static int[] toArray(int[][] matrix) {
-            return Arrays.stream(matrix).flatMapToInt(Arrays::stream).toArray();
-        }
-
-        public static BigInteger encodePositions(int[] positions) {
-            var encoded = BigInteger.ZERO;
-            for (int position : positions) {
-                encoded = encoded.add(BigInteger.valueOf(position)).shiftLeft(16);
-            }
-            return encoded;
         }
 
         public static Region parse(List<String> lines) {
@@ -202,28 +187,6 @@ public class Day10 {
                 return false;
             }
             return map[position.row()][position.col()] == PATH;
-        }
-
-        private boolean isPath(int position) {
-            return isPath(position / cols, position % cols);
-        }
-
-        private boolean isPath(int row, int col) {
-            if (row < 0 || row >= rows) {
-                return false;
-            }
-            if (col < 0 || col >= cols) {
-                return false;
-            }
-            return map[row][col] == PATH;
-        }
-
-        private int toIndex(Position position) {
-            return position.row() * cols + position.col();
-        }
-
-        private int toIndex(Offset offset) {
-            return offset.row() * cols + offset.col();
         }
     }
 
