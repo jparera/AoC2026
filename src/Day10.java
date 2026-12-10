@@ -12,7 +12,7 @@ public class Day10 {
         var part1 = Lines.asBlocks(path).parallelStream().map(Region::parse)
                 .mapToLong(Region::part1).reduce(1, Math::multiplyExact);
         terminal.printf("Part 1 Answer: %d\n", part1);
-        var part2 = Lines.asBlocks(path).stream().map(Region::parse)
+        var part2 = Lines.asBlocks(path).parallelStream().map(Region::parse)
                 .mapToLong(Region::part2).reduce(1, Math::multiplyExact);
         terminal.printf("Part 2 Answer: %d\n", part2);
     }
