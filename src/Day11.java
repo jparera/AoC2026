@@ -21,7 +21,7 @@ public class Day11 {
         for (var instruction : instructions.reversed()) {
             outputs = instruction.reverseOutputs(outputs);
         }
-        var part2 = outputs.stream().mapToLong(Range::length).sum();
+        var part2 = outputs.stream().mapToLong(Range::length).reduce(0L, Math::addExact);
         terminal.printf("Part 2 Answer: %d\n", part2);
     }
 
@@ -67,8 +67,8 @@ public class Day11 {
                 var start = reverse.apply(output.start());
                 var end = reverse.apply(output.end());
                 var input = new Range(Math.min(start, end), Math.max(start, end));
-                input.intersect(trueInput).map(candidates::add);
-                falseInput.flatMap(output::intersect).map(candidates::add);
+                input.intersect(trueInput).ifPresent(candidates::add);
+                falseInput.flatMap(output::intersect).ifPresent(candidates::add);
             }
             return Range.mergeAll(candidates);
         }
@@ -76,8 +76,8 @@ public class Day11 {
         private Range trueInputBounds() {
             return switch (conditionType) {
                 case NONE -> new Range(Long.MIN_VALUE, Long.MAX_VALUE);
-                case GT -> new Range(threshold + 1, Long.MAX_VALUE);
-                case LT -> new Range(Long.MIN_VALUE, threshold - 1);
+                case GT -> new Range(Math.incrementExact(threshold), Long.MAX_VALUE);
+                case LT -> new Range(Long.MIN_VALUE, Math.decrementExact(threshold));
             };
         }
 
@@ -96,11 +96,11 @@ public class Day11 {
             LongPredicate predicate;
             final long constant = numbers[0];
             if (line.indexOf('+') >= 0) {
-                op = value -> value + constant;
-                reverse = value -> value - constant;
+                op = value -> Math.addExact(value, constant);
+                reverse = value -> Math.subtractExact(value, constant);
             } else {
-                op = value -> constant - value;
-                reverse = value -> constant - value;
+                op = value -> Math.subtractExact(constant, value);
+                reverse = value -> Math.subtractExact(constant, value);
             }
             ConditionType conditionType;
             final long threshold = numbers.length == 2 ? numbers[1] : 0;
