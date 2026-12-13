@@ -37,7 +37,12 @@ public class Day12 {
                 current.add(mundaneDoorDistances(room));
             }
 
-            long subSize = rooms[0].rows();
+            int workshopIndex = indexesByName[WORKSHOP];
+            if (workshopIndex < 0) {
+                throw new IllegalStateException("Workshop room '" + WORKSHOP + "' not found!");
+            }
+
+            long subSize = rooms[0].mundaneSize();
             // Run recursiveExpansions + 1 passes (0..recursiveExpansions) on top of the mundane base level.
             for (int iteration = 0; iteration <= recursiveExpansions; iteration++) {
                 var next = new ArrayList<Map<Door, Map<Door, Long>>>(rooms.length);
@@ -49,11 +54,11 @@ public class Day12 {
                     next.add(recursiveDoorDistances(room, subSize, current));
                 }
                 current = next;
-                subSize = Math.multiplyExact(subSize, rooms[0].rows());
+                subSize = Math.multiplyExact(subSize, rooms[0].recursiveSize());
             }
 
             long best = Long.MAX_VALUE;
-            for (var startEntry : current.get(indexesByName[WORKSHOP]).entrySet()) {
+            for (var startEntry : current.get(workshopIndex).entrySet()) {
                 var startDoor = startEntry.getKey();
                 if (startDoor.side() != Direction.LEFT) {
                     continue;
@@ -65,6 +70,9 @@ public class Day12 {
                         best = Math.min(best, distance);
                     }
                 }
+            }
+            if (best == Long.MAX_VALUE) {
+                throw new IllegalStateException("No path found from LEFT to RIGHT!");
             }
             return best;
         }
@@ -95,7 +103,7 @@ public class Day12 {
                     }
                     for (var direction : Direction.values()) {
                         var next = pos.move(direction);
-                        if (!room.inBounds(next) || room.isWall(next) || !seen.add(next)) {
+                        if (!room.inBounds(next, room.mundaneSize()) || room.isWall(next) || !seen.add(next)) {
                             continue;
                         }
                         queue.offer(new State(next, current.distance() + 1));
@@ -109,20 +117,21 @@ public class Day12 {
         }
 
         private Map<Position, Door> findMundaneOuterDoors(Room room) {
+            int size = room.mundaneSize();
             var outerDoors = new HashMap<Position, Door>();
-            for (int r = 0; r < room.rows(); r++) {
-                for (int c = 0; c < room.cols(); c++) {
+            for (int r = 0; r < size; r++) {
+                for (int c = 0; c < size; c++) {
                     var pos = new Position(r, c);
                     if (room.isWall(pos)) {
                         continue;
                     }
                     if (r == 0) {
                         outerDoors.put(pos, new Door(Direction.UP, c));
-                    } else if (r == room.rows() - 1) {
+                    } else if (r == size - 1) {
                         outerDoors.put(pos, new Door(Direction.DOWN, c));
                     } else if (c == 0) {
                         outerDoors.put(pos, new Door(Direction.LEFT, r));
-                    } else if (c == room.cols() - 1) {
+                    } else if (c == size - 1) {
                         outerDoors.put(pos, new Door(Direction.RIGHT, r));
                     }
                 }
@@ -139,13 +148,14 @@ public class Day12 {
             record State(Node node, long distance) {
             }
 
+            int size = room.recursiveSize();
             // Translate between local sub-room doors (used inside Dijkstra) and global doors on this room's outer border.
             var localToGlobalOuterDoors = new HashMap<Node, Door>();
-            for (int r = 0; r < room.rows(); r++) {
-                for (int c = 0; c < room.cols(); c++) {
+            for (int r = 0; r < size; r++) {
+                for (int c = 0; c < size; c++) {
                     var subRoomPos = new Position(r, c);
                     for (var localDoor : roomTransitions(room, subRoomPos, subRoomDistances).keySet()) {
-                        if (!isOnOuterBorder(room, subRoomPos, localDoor.side())) {
+                        if (!isOnOuterBorder(size, subRoomPos, localDoor.side())) {
                             continue;
                         }
                         long borderIndex = localDoor.side().borderIndex(subRoomPos);
@@ -199,7 +209,7 @@ public class Day12 {
                     // 2. Step across the current local door into the adjacent sub-room.
                     var side = localDoor.side();
                     var neighborPos = subRoomPos.move(side);
-                    if (!room.inBounds(neighborPos)) {
+                    if (!room.inBounds(neighborPos, size)) {
                         continue;
                     }
                     var neighborLocalDoor = new Door(side.opposite(), localDoor.offset());
@@ -220,15 +230,20 @@ public class Day12 {
                 Room room,
                 Position subRoomPos,
                 List<Map<Door, Map<Door, Long>>> subRoomDistances) {
-            return subRoomDistances.get(indexesByName[room.subRoomAt(subRoomPos)]);
+            char subRoom = room.subRoomAt(subRoomPos);
+            int index = indexesByName[subRoom];
+            if (index < 0) {
+                throw new IllegalStateException("Unknown room: " + subRoom);
+            }
+            return subRoomDistances.get(index);
         }
 
-        private static boolean isOnOuterBorder(Room room, Position pos, Direction side) {
+        private static boolean isOnOuterBorder(int size, Position pos, Direction side) {
             return switch (side) {
                 case UP -> pos.row() == 0;
-                case DOWN -> pos.row() == room.rows() - 1;
+                case DOWN -> pos.row() == size - 1;
                 case LEFT -> pos.col() == 0;
-                case RIGHT -> pos.col() == room.cols() - 1;
+                case RIGHT -> pos.col() == size - 1;
             };
         }
 
@@ -236,6 +251,7 @@ public class Day12 {
             var rooms = new ArrayList<Room>();
             var blocks = Lines.asBlocks(path);
             var indexesByName = new int[256];
+            Arrays.fill(indexesByName, -1);
             var it = blocks.iterator();
             while (it.hasNext()) {
                 var blockIndex = 0;
@@ -255,32 +271,58 @@ public class Day12 {
                     }
                     blockIndex = (blockIndex + 1) % 4;
                 } while (it.hasNext() && blockIndex != 0);
-                indexesByName[name] = rooms.size();
-                rooms.add(new Room(
+                var room = new Room(
                         name,
                         Strings.asCharMatrix(recursiveLines.stream()),
                         Strings.asCharMatrix(mundaneLines.stream())
-                ));
+                );
+                if (!rooms.isEmpty()) {
+                    var first = rooms.getFirst();
+                    if (room.recursiveSize() != first.recursiveSize() || room.mundaneSize() != first.mundaneSize()) {
+                        throw new IllegalArgumentException("Inconsistent room dimensions for room: " + name);
+                    }
+                }
+                indexesByName[name] = rooms.size();
+                rooms.add(room);
+            }
+            if (rooms.isEmpty()) {
+                throw new IllegalStateException("No rooms parsed from " + path);
             }
             return new Rooms(indexesByName, rooms.toArray(Room[]::new));
         }
     }
 
     record Room(char name, char[][] recursiveMap, char[][] mundaneMap) {
-        public int rows() {
+        Room {
+            assertSquare(recursiveMap, "recursive");
+            assertSquare(mundaneMap, "mundane");
+        }
+
+        private static void assertSquare(char[][] map, String kind) {
+            if (map.length == 0) {
+                throw new IllegalArgumentException("Empty " + kind + " map");
+            }
+            for (var row : map) {
+                if (row.length != map.length) {
+                    throw new IllegalArgumentException("Non-square " + kind + " map");
+                }
+            }
+        }
+
+        public int recursiveSize() {
             return recursiveMap.length;
         }
 
-        public int cols() {
-            return recursiveMap[0].length;
+        public int mundaneSize() {
+            return mundaneMap.length;
         }
 
         public char subRoomAt(Position pos) {
             return recursiveMap[pos.row()][pos.col()];
         }
 
-        public boolean inBounds(Position pos) {
-            return pos.row() >= 0 && pos.row() < rows() && pos.col() >= 0 && pos.col() < cols();
+        public boolean inBounds(Position pos, int size) {
+            return pos.row() >= 0 && pos.row() < size && pos.col() >= 0 && pos.col() < size;
         }
 
         public boolean isWall(Position pos) {
